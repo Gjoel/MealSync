@@ -445,6 +445,22 @@ textarea{width:100%; resize:vertical;}
 
 /* product search */
 #prodWrap{margin-top:14px;}
+.ta{border:1px solid var(--line); border-radius:14px; background:var(--iron2); margin:-4px 0 12px; overflow:hidden;}
+.ta-i{display:block; width:100%; text-align:left; padding:10px 12px; border-bottom:1px solid var(--line); background:transparent; color:inherit;}
+.ta-i:last-child{border-bottom:0;}
+.ta-i:active, .ta-i.on{background:rgba(var(--ink),.06);}
+.ta-n{display:block; font-size:14.5px; line-height:1.35;}
+.ta-n em{font-style:normal; color:var(--ash);}
+.ta-s{display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; font-family:var(--mono); font-size:11px; color:var(--ash); margin-top:3px;}
+.st-b{font-family:var(--mono); font-size:9.5px; font-weight:600; letter-spacing:.04em; padding:1px 6px; border-radius:6px; color:#fff;}
+.st-b.coles{background:#E01A22;} .st-b.woolworths{background:#178841;} .st-b.aldi{background:#1C3F94;} .st-b.iga{background:#C8102E;}
+.st-b.mine{background:var(--flame); color:#1C1207;}
+.ta-foot{font-size:11px; color:var(--ash); padding:7px 12px;}
+.picked{display:flex; flex-direction:column; gap:6px; margin:0 0 12px;}
+.pk{display:flex; align-items:center; gap:8px; border:1px solid var(--flame); border-radius:12px; padding:8px 10px; font-size:13.5px;}
+.pk span{flex:1; min-width:0;}
+.pk small{display:block; font-family:var(--mono); font-size:11px; color:var(--ash);}
+.pk button{width:26px; height:26px; border-radius:50%; background:transparent; color:var(--ash); font-size:17px; padding:0;}
 .prod-search{display:flex; gap:8px;}
 .prod-search input{flex:1; min-width:0;}
 .prod-list{margin-top:8px;}
@@ -662,7 +678,9 @@ select{-webkit-appearance:none; appearance:none;
         <button id="scanLblBtn" class="ghost">Scan a label</button>
       </div>
       <div class="eyebrow">What did you eat?</div>
-      <textarea id="descIn" rows="4" placeholder="Type it here. Exact quantities give the most accurate count, e.g. 2 fried eggs, 40 g rolled oats, 250 ml full cream milk, 1 tbsp olive oil"></textarea>
+      <div id="pickedList" class="picked" hidden></div>
+      <textarea id="descIn" rows="4" autocomplete="off" placeholder="Start typing a product (e.g. chobani, tenders) or describe it. Exact quantities give the most accurate count, e.g. 2 fried eggs, 40 g rolled oats, 250 ml full cream milk, 1 tbsp olive oil"></textarea>
+      <div id="taList" class="ta" hidden></div>
       <button id="descBtn" class="primary">Estimate</button>
       <div class="desc-hint">Anything left vague gets a typical Australian serving, and the model will ask about the quantity that matters most.</div>
       <div class="or-line">or start from a photo</div>
@@ -733,7 +751,7 @@ select{-webkit-appearance:none; appearance:none;
 
       <div id="prodWrap" hidden>
         <div class="prod-search">
-          <input id="prodIn" placeholder="e.g. Coles Greek yoghurt, or a barcode" autocapitalize="off">
+          <input id="prodIn" placeholder="Coles, Woolies or Aldi product, or a barcode" autocapitalize="off" autocomplete="off">
           <button id="prodGo" class="ghost">Find</button>
         </div>
         <div id="prodList" class="prod-list"></div>
@@ -1582,7 +1600,7 @@ async function callClaudeExercise(text){
 }
 function prevEstimateJSON(){
   return JSON.stringify({
-    items: session.items.map(i => ({
+    items: session.items.filter(i => !i.exact).map(i => ({
       name: i.name, grams: i.grams, kcal: i.kcal, protein_g: i.p, carbs_g: i.c, fat_g: i.f,
       sodium_mg: Number(i.na) || 0, sugar_g: Number(i.sug) || 0, fibre_g: Number(i.fib) || 0, std_drinks: Number(i.alc) || 0
     }))
@@ -3360,6 +3378,8 @@ function openSheet(){
   $('#foodWrap').hidden = true;
   $('#lblForm').hidden = true;
   $('#shareTo').value = '';
+  $('#taList').hidden = true;
+  renderPicked();
   renderShareUI();
   if (syncReady() && !partnersFetched) refreshPartners();
   updateAddPhotoLabel();
@@ -3704,12 +3724,148 @@ function offNut(nu){
     fib: r1(nu['fiber_100g'])
   };
 }
+/* ================= supermarket index (Coles, Woolworths, Aldi, IGA) ================= */
+/* About 5,000+ Australian supermarket products with label nutrition and serving
+   sizes, from Open Food Facts, kept in Supabase and searched as you type.
+   Your own My foods come first. */
+const STORE_LBL = { coles: 'Coles', woolworths: 'Woolies', aldi: 'Aldi', iga: 'IGA' };
+let taTimer = null, taSeq = 0, taResults = [], taTarget = 'desc';
+/* The part being typed now: after the last comma or "and", without a leading amount. */
+function taQuery(text){
+  const seg = String(text || '').split(/,|\n|;|\+|\band\b|\bwith\b/i).pop() || '';
+  return seg.replace(/^\s*((\d+(\.\d+)?|half|one|two|a)\s*(x|g|gm|grams?|kg|ml|l|cups?|tbsp|tsp|slices?|pieces?|scoops?|serves?|tubs?|cans?|bottles?|packets?|of)?\s+)+/i, '').trim();
+}
+function servingUnit(txt){
+  const m = /^\s*(\d+(?:[.,]\d+)?)?\s*([a-zA-Z][a-zA-Z\s-]*?)\s*(\(|\d|$)/.exec(txt || '');
+  let count = 1, unit = 'serve';
+  if (m) {
+    if (m[1]) count = parseFloat(m[1].replace(',', '.')) || 1;
+    const w = (m[2] || '').trim().toLowerCase();
+    if (w && w.length <= 20 && !/^(g|gm|grams?|ml|mls|kg|l|serving|servings|serve|serves|portion|portions|per|approx)$/.test(w)) unit = singular(w.split(' ').pop());
+  }
+  return { unit: unit, count: count };
+}
+function prodDisplayName(p){
+  const n = String(p.name || '').trim(), b = String(p.brand || '').trim();
+  return b && !n.toLowerCase().includes(b.toLowerCase()) ? n + ' (' + b + ')' : n;
+}
+/* An index product or My food as a meal item: one label serve if known, else 100 g. */
+function productItem(p){
+  const sg = Number(p.serving_g) || 0, g = sg || 100, k = g / 100;
+  const per = { kcal: +p.kcal || 0, p: +p.p || 0, c: +p.c || 0, f: +p.f || 0, na: +p.na || 0, sug: +p.sug || 0, fib: +p.fib || 0, alc: 0 };
+  const it = {
+    id: uid(), name: prodDisplayName(p), grams: r1(g),
+    kcal: r0(per.kcal * k), p: r1(per.p * k), c: r1(per.c * k), f: r1(per.f * k),
+    na: r0(per.na * k), sug: r1(per.sug * k), fib: r1(per.fib * k),
+    note: sg ? 'Label serve: ' + (p.serving_txt || r0(sg) + ' g') : 'Per 100 g: set the amount you had',
+    exact: true, hasX: !!(per.na || per.sug || per.fib),
+    basis: { kcal: per.kcal / 100, p: per.p / 100, c: per.c / 100, f: per.f / 100, na: per.na / 100, sug: per.sug / 100, fib: per.fib / 100, alc: 0 }
+  };
+  if (sg) { const u = p.unit ? { unit: p.unit, count: 1 } : servingUnit(p.serving_txt); withUnit(it, u.unit, u.count); }
+  return it;
+}
+/* Picking a product also saves it to My foods, so it comes up first next time
+   with its serving size. */
+function rememberProduct(p, it){
+  if (!p.code) return;
+  const foods = getFoods();
+  const id = 'off-' + p.code;
+  const f = { id: id, code: p.code, name: prodDisplayName(p), serving_g: Number(p.serving_g) || 0,
+    serving_label: it.unit && it.unitG ? it.unit : 'serve',
+    per100: Object.assign({ kcal: r0(p.kcal), p: r1(p.p), c: r1(p.c), f: r1(p.f) }, nxOut({ na: p.na, sug: p.sug, fib: p.fib })),
+    lastUsed: Date.now(), u: Date.now() };
+  if (f.serving_label !== 'serve' && it.unitG) f.serving_g = r1(it.unitG);
+  const i = foods.findIndex(x => x.id === id);
+  if (i >= 0) foods[i] = Object.assign({}, foods[i], { lastUsed: Date.now(), u: Date.now() }); else foods.push(f);
+  setFoods(foods);
+  supa('cc_product_hit', { p_code: p.code }).catch(() => {});
+}
+function localMatches(q){
+  const words = q.toLowerCase().replace(/yoghurt/g, 'yogurt').split(/\s+/).filter(Boolean).map(w => w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w);
+  if (!words.length) return [];
+  return getFoods().filter(f => { const n = f.name.toLowerCase().replace(/yoghurt/g, 'yogurt'); return words.every(w => n.includes(w)); })
+    .sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0)).slice(0, 3)
+    .map(f => ({ mine: true, code: f.code || '', name: f.name, brand: '', stores: [], serving_g: f.serving_g, unit: f.serving_label && f.serving_label !== 'serve' ? f.serving_label : '',
+      serving_txt: f.serving_g ? '1 ' + (f.serving_label || 'serve') + ' (' + r0(f.serving_g) + ' g)' : '',
+      kcal: f.per100.kcal, p: f.per100.p, c: f.per100.c, f: f.per100.f, na: f.per100.na, sug: f.per100.sug, fib: f.per100.fib }));
+}
+function taRow(p, i, attr){
+  const sg = Number(p.serving_g) || 0, k = (sg || 100) / 100;
+  const badges = p.mine ? '<b class="st-b mine">My food</b>' : (p.stores || []).map(x => STORE_LBL[x] ? '<b class="st-b ' + x + '">' + STORE_LBL[x] + '</b>' : '').join('');
+  const amt = sg ? esc(String(p.serving_txt || '').replace(/^1 serving\s*/i, '1 serve ').trim() || (r0(sg) + ' g')) : 'per 100 g';
+  return '<button class="ta-i" ' + attr + '="' + i + '"><span class="ta-n">' + esc(p.name) + (p.brand ? ' <em>' + esc(p.brand) + '</em>' : '') + '</span>' +
+    '<span class="ta-s">' + badges + '<span>' + amt + ' &middot; ' + nf.format(r0(p.kcal * k)) + ' kcal &middot; ' + r0((+p.p || 0) * k) + ' g protein</span></span></button>';
+}
+async function indexSearch(q, limit){
+  const local = localMatches(q);
+  let remote = [];
+  try { remote = await supa('cc_product_search', { p_q: q, p_limit: limit || 6 }) || []; } catch(e) { remote = []; }
+  const codes = new Set(local.map(x => x.code).filter(Boolean));
+  return local.concat(remote.filter(r => !codes.has(r.code))).slice(0, (limit || 6) + local.length);
+}
+function runTypeahead(){
+  clearTimeout(taTimer);
+  const q = taQuery($('#descIn').value);
+  const box = $('#taList');
+  if (q.length < 3 || /^https?:/i.test(q)) { box.hidden = true; return; }
+  taTimer = setTimeout(async () => {
+    const seq = ++taSeq;
+    const res = await indexSearch(q, 6);
+    if (seq !== taSeq || !session) return;
+    taResults = res;
+    if (!res.length) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = res.map((p, i) => taRow(p, i, 'data-ta')).join('') +
+      '<div class="ta-foot">Tap to add it with its label serve. Keep typing to describe anything else. Product data: Open Food Facts.</div>';
+  }, 220);
+}
+function renderPicked(){
+  const el = $('#pickedList');
+  const ps = session ? session.items.filter(i => i.exact) : [];
+  el.hidden = !ps.length;
+  el.innerHTML = ps.map(i => '<div class="pk"><span>' + esc(i.name) + '<small>' +
+    (i.unit && i.count ? r1(i.count) + ' ' + esc(plural(i.count, i.unit)) + ' &middot; ' : '') + r0(i.grams) + ' g &middot; ' + nf.format(r0(i.kcal)) + ' kcal</small></span>' +
+    '<button data-unpick="' + i.id + '" aria-label="Remove">&times;</button></div>').join('');
+  $('#descBtn').textContent = ps.length && !$('#descIn').value.trim() ? 'Continue' : 'Estimate';
+}
+$('#descIn').addEventListener('input', () => { runTypeahead(); renderPicked(); });
+/* pointerdown keeps the keyboard up on phones while a suggestion is tapped */
+$('#taList').addEventListener('pointerdown', e => { if (e.target.closest('[data-ta]')) e.preventDefault(); });
+$('#taList').addEventListener('click', e => {
+  const b = e.target.closest('[data-ta]');
+  if (!b || !session) return;
+  const p = taResults[Number(b.dataset.ta)];
+  if (!p) return;
+  const it = productItem(p);
+  session.items.push(it);
+  rememberProduct(p, it);
+  /* Take the typed product name out of the box; keep the rest for the estimate. */
+  const v = $('#descIn').value;
+  const cut = Math.max(v.lastIndexOf(','), v.lastIndexOf('\n'), v.lastIndexOf(';'), v.lastIndexOf('+'), v.toLowerCase().lastIndexOf(' and '), v.toLowerCase().lastIndexOf(' with '));
+  $('#descIn').value = cut >= 0 ? v.slice(0, cut).replace(/\s*(,|\n|;|\+|\band|\bwith)\s*$/i, '').trim() : '';
+  $('#taList').hidden = true;
+  renderPicked();
+  toast('Added ' + it.name);
+});
+$('#pickedList').addEventListener('click', e => {
+  const b = e.target.closest('[data-unpick]');
+  if (!b || !session) return;
+  session.items = session.items.filter(i => i.id !== b.dataset.unpick);
+  renderPicked();
+});
+
 async function searchProducts(){
   const q = $('#prodIn').value.trim();
   if (!q) { $('#prodIn').focus(); return; }
   const list = $('#prodList');
   list.innerHTML = '<div class="prod-note">Searching&hellip;</div>';
   prodResults = [];
+  const hits = await indexSearch(q, 8);
+  if (hits.length) {
+    taResults = hits;
+    list.innerHTML = hits.map((p, i) => taRow(p, i, 'data-pta')).join('');
+    return;
+  }
   try {
     let products = [];
     if (/^\d{8,13}$/.test(q)) {
@@ -3750,7 +3906,24 @@ async function searchProducts(){
 }
 $('#prodGo').addEventListener('click', searchProducts);
 $('#prodIn').addEventListener('keydown', e => { if (e.key === 'Enter') searchProducts(); });
+let prodTimer = null;
+$('#prodIn').addEventListener('input', () => {
+  clearTimeout(prodTimer);
+  if ($('#prodIn').value.trim().length >= 3) prodTimer = setTimeout(searchProducts, 300);
+});
 $('#prodList').addEventListener('click', e => {
+  const pta = e.target.closest('[data-pta]');
+  if (pta && session) {
+    const p = taResults[Number(pta.dataset.pta)];
+    if (!p) return;
+    const it = productItem(p);
+    session.items.push(it);
+    rememberProduct(p, it);
+    autoRename();
+    renderItems();
+    toast('Added ' + it.name);
+    return;
+  }
   const hit = e.target.closest('.prod-hit');
   if (!hit || !session) return;
   const p = prodResults[Number(hit.dataset.i)];
@@ -3794,7 +3967,8 @@ function autoRename(preferred){
 }
 $('#mName').addEventListener('input', () => { if (session) session.nameAuto = false; });
 function applyEstimate(est){
-  session.items = est.items;
+  /* Products picked from the supermarket index keep their label values. */
+  session.items = (session.items || []).filter(i => i.exact).concat(est.items);
   autoRename(est.mealName);
   session.assumptions = est.assumptions;
   session.confidence = est.confidence;
@@ -3891,6 +4065,8 @@ $('#addMealBtn').addEventListener('click', startAddMeal);
 $('#descBtn').addEventListener('click', async () => {
   if (!session) return;
   const t = $('#descIn').value.trim();
+  $('#taList').hidden = true;
+  if (!t && session.items.some(i => i.exact)) { autoRename(); setSheetState('result'); renderItems(); return; }
   if (!t) { $('#descIn').focus(); return; }
   if (/^https?:\/\/\S+$/i.test(t)) { setSheetState('result'); renderItems(); openFoods(); getFromLink(t); return; }
   session.desc = t;
