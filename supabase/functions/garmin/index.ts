@@ -193,16 +193,22 @@ Deno.serve(async (req) => {
       const key = typeof b.key === 'string' ? b.key.trim() : '';
       if (key.length < 10) return json({ error: 'That does not look like a Garmin API key.' }, 400);
       let t;
+      let pending = false;
       try { t = await newToken(key); } catch (e) {
-        if ((e as Error).message === 'badkey') return json({ error: BAD_KEY }, 400);
-        throw e;
+        const m = (e as Error).message;
+        if (m === 'badkey') return json({ error: BAD_KEY }, 400);
+        if (m !== TOKEN_DOWN) throw e;
+        // Garmin knows the key (an unknown key gets 401) but its token service
+        // is failing. Save the key anyway so syncing starts once Garmin recovers.
+        t = { token: '', exp: 0 };
+        pending = true;
       }
       const { error } = await db.from('cc_garmin').upsert({
         handle, api_key: key, access_token: t.token, token_exp: t.exp,
         connected_at: new Date().toISOString(), skipped: [], updated_at: new Date().toISOString(),
       }, { onConflict: 'handle' });
       if (error) throw new Error(error.message);
-      return json({ ok: true });
+      return json({ ok: true, pending });
     }
 
     const { data: row } = await db.from('cc_garmin').select('*').eq('handle', handle).maybeSingle();

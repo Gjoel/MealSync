@@ -5388,7 +5388,8 @@ function updateGarminUI(){
   btn.disabled = false;
   if (s.garmin) {
     setGarminStat('Connected. New activities come in each time you open the app.' +
-      (s.garminChecked ? ' Last checked ' + new Date(s.garminChecked).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' }) + '.' : ''));
+      (s.garminChecked ? ' Last checked ' + new Date(s.garminChecked).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' }) + '.' : '') +
+      (s.garminErr ? ' Last attempt failed: ' + s.garminErr : ''));
     btn.textContent = 'Disconnect Garmin';
     $('#garminNow').hidden = false;
     $('#garminKeyRow').hidden = true;
@@ -5411,14 +5412,23 @@ async function garminConnect(){
   setGarminStat('Checking the key with Garmin...');
   $('#garminBtn').disabled = true;
   try {
-    await garminFn('connect', { key: key });
+    const res = await garminFn('connect', { key: key });
     $('#garminKeyIn').value = '';
     const s = getSettings();
     s.garmin = { connected: true };
     delete s.garminChecked;
     localStorage.setItem(SKEY, JSON.stringify(s));
-    toast('Garmin connected');
     updateGarminUI();
+    if (res && res.pending) {
+      /* Garmin accepted the key but its sign-in service is down: the key is
+         saved and syncing starts by itself once Garmin recovers. */
+      s.garminChecked = Date.now();
+      s.garminErr = 'Garmin\'s sign-in service is having problems. Your key is saved and syncing starts by itself once Garmin recovers.';
+      localStorage.setItem(SKEY, JSON.stringify(s));
+      setGarminStat('Key saved. Garmin\'s sign-in service is having problems right now, so no data has come through yet. The app will keep trying each time you open it, and syncing starts by itself once Garmin recovers. You do not need to paste the key again.');
+      return;
+    }
+    toast('Garmin connected');
     garminSync(true);
   } catch(err) {
     setGarminStat(err.message);
@@ -5479,6 +5489,7 @@ async function garminSync(force){
     });
     const s = getSettings();
     s.garminChecked = Date.now();
+    delete s.garminErr;
     if (r.connected) s.garmin = { connected: true }; else delete s.garmin;
     localStorage.setItem(SKEY, JSON.stringify(s));
     if (r.error) toast(r.error);
@@ -5519,6 +5530,8 @@ async function garminSync(force){
       ', ' + nf.format(r0(kcal)) + ' kcal');
   } catch(err) {
     if (force) toast('Garmin: ' + err.message);
+    const se = getSettings();
+    if (se.garmin) { se.garminErr = String(err.message || '').slice(0, 400); localStorage.setItem(SKEY, JSON.stringify(se)); }
   } finally {
     garminBusy = false;
     updateGarminUI();
@@ -5532,6 +5545,7 @@ $('#garminBtn').addEventListener('click', async () => {
     const s = getSettings();
     delete s.garmin;
     delete s.garminChecked;
+    delete s.garminErr;
     localStorage.setItem(SKEY, JSON.stringify(s));
     toast('Garmin disconnected');
   } catch(err) {
@@ -5640,7 +5654,7 @@ $('#authAction').addEventListener('click', async () => {
     const s = getSettings();
     delete s.partners;
     ['goal','pgoal','defMin','defMax','sex','age','heightCm','weightKg','activity','targetW','targetDate',
-     'syncHandle','syncPass','syncLast','skipAuth','strava','stravaChecked','garmin','garminChecked','garminBackfill','garminBackfillTry'].forEach(k => delete s[k]);
+     'syncHandle','syncPass','syncLast','skipAuth','strava','stravaChecked','garmin','garminChecked','garminErr','garminBackfill','garminBackfillTry'].forEach(k => delete s[k]);
     localStorage.removeItem(GARMIN_SKIP);
     localStorage.removeItem(GDKEY);
     localStorage.removeItem('ml.stravaSkip');
