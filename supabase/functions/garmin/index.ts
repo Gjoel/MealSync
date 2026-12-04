@@ -11,6 +11,7 @@ const CORS = {
 const BASE = 'https://personal.connectapi.garmin.com';
 const TOKEN_PATH = '/personalapitoken-service/personal-api/personal-api-key/token';
 const BAD_KEY = 'Garmin rejected the API key. It may have expired. Create a new one in Garmin Connect and paste it in Settings.';
+const TOKEN_DOWN = 'Garmin recognised your API key but its sign-in service returned an error, so no new data came through. This is on Garmin\'s side and often clears by itself; the app will keep retrying. If it is still failing tomorrow, delete the key in Garmin Connect on the web (Settings > Personal API Key), create a new one, then tap Disconnect Garmin here and link the new key.';
 const db = createClient(
   Deno.env.get('SUPABASE_URL')!,
   Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
@@ -40,14 +41,28 @@ function jwtExp(token: string) {
   }
 }
 
+const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 // Exchange the Personal API key for a bearer token (there are no refresh tokens).
+// Garmin answers 401 for a key it does not know, but an empty 500 when it knows
+// the key and its token service fails for it (seen in Dec 2026 with a key still
+// showing Active). Retry 5xx once, then explain instead of showing a bare code.
 async function newToken(key: string) {
-  const res = await fetch(BASE + TOKEN_PATH, {
-    method: 'POST',
-    headers: { Accept: '*/*', Authorization: 'ApiKey ' + key },
-  });
-  let text = (await res.text()).trim();
+  let res: Response | null = null;
+  let text = '';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    res = await fetch(BASE + TOKEN_PATH, {
+      method: 'POST',
+      headers: { Accept: '*/*', Authorization: 'ApiKey ' + key },
+    });
+    text = (await res.text()).trim();
+    if (res.status < 500) break;
+    console.log('garmin token', res.status, 'attempt', attempt + 1, 'body bytes', text.length);
+    if (attempt === 0) await sleepMs(1500);
+  }
+  if (!res) throw new Error(TOKEN_DOWN);
   if (res.status === 401 || res.status === 403) throw new Error('badkey');
+  if (res.status >= 500) throw new Error(TOKEN_DOWN);
   if (!res.ok || !text) throw new Error('Garmin token request failed (' + res.status + ')');
   if (text.startsWith('{')) {
     try { const j = JSON.parse(text); text = j.access_token || j.token || ''; } catch { /* use as is */ }
