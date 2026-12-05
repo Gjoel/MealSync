@@ -5348,7 +5348,9 @@ async function garminFn(action, body){
   const c = syncCfg();
   let res;
   try {
-    res = await fetch(c.url + '/functions/v1/garmin', {
+    /* Garmin's token service has failed from Asia, Sydney, Europe and US West
+       servers since Dec 2026 while US East works, so pin the function there. */
+    res = await fetch(c.url + '/functions/v1/garmin?forceFunctionRegion=us-east-1', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'apikey': c.key, 'authorization': 'Bearer ' + c.key },
       body: JSON.stringify(Object.assign({ action: action, handle: c.handle, pass: c.pass }, body || {}))

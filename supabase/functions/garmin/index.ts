@@ -45,8 +45,9 @@ const sleepMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // Exchange the Personal API key for a bearer token (there are no refresh tokens).
 // Garmin answers 401 for a key it does not know, but an empty 500 when it knows
-// the key and its token service fails for it (seen in Dec 2026 with a key still
-// showing Active). Retry 5xx once, then explain instead of showing a bare code.
+// the key and its token service fails. Since Dec 2026 that happens for calls from
+// Seoul, Sydney, London and US West but not US East, so the app calls this
+// function with ?forceFunctionRegion=us-east-1. Retry 5xx once, then explain.
 async function newToken(key: string) {
   let res: Response | null = null;
   let text = '';
