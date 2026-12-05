@@ -5486,8 +5486,10 @@ async function garminSync(force){
     const exNow = getEx();
     Object.keys(exNow).forEach(d => exNow[d].forEach(x => { if (x.sid && x.src === 'garmin') known.push(x.sid); }));
     const skip = getGarminSkip();
+    /* Two weeks, so anything missed while Garmin or the phone was offline
+       still comes through. Already-logged activities are skipped by id. */
     const r = await garminFn('activities', {
-      startDate: isoDaysAgo(7), endDate: todayISO(), known: known.concat(skip).slice(-400)
+      startDate: isoDaysAgo(14), endDate: todayISO(), known: known.concat(skip).slice(-400)
     });
     const s = getSettings();
     s.garminChecked = Date.now();
