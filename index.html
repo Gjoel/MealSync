@@ -455,6 +455,23 @@ textarea{width:100%; resize:vertical;}
 .st-b{font-family:var(--mono); font-size:9.5px; font-weight:600; letter-spacing:.04em; padding:1px 6px; border-radius:6px; color:#fff;}
 .st-b.coles{background:#E01A22;} .st-b.woolworths{background:#178841;} .st-b.aldi{background:#1C3F94;} .st-b.iga{background:#C8102E;}
 .st-b.mine{background:var(--flame); color:#1C1207;}
+.st-b.gyg{background:#F2B705; color:#1C1207;}
+.lk-btns{display:flex; align-items:center; gap:8px; margin:-6px 0 16px;}
+.lk-lbl{font-family:var(--mono); font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--ash);}
+.lk-b{flex:1; display:flex; align-items:center; justify-content:center; gap:6px; padding:9px 10px; font-size:13.5px;}
+.lk{border:1px solid var(--line); border-radius:14px; background:var(--iron2); margin:0 0 14px; overflow:hidden;}
+.lk-head{display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid var(--line); font-size:14px;}
+.lk-head span{flex:1;}
+.lk-head button{background:transparent; color:var(--flame); font-size:14px; padding:2px 4px;}
+.lk input{display:block; width:calc(100% - 24px); margin:10px 12px;}
+.lk-list{max-height:52vh; overflow-y:auto; border-top:1px solid var(--line);}
+.lk-sec summary{list-style:none; cursor:pointer; padding:10px 12px; border-bottom:1px solid var(--line); font-size:14px; display:flex; justify-content:space-between;}
+.lk-sec summary::-webkit-details-marker{display:none;}
+.lk-sec summary small{font-family:var(--mono); font-size:11px; color:var(--ash);}
+.lk-sec[open] summary{color:var(--flame);}
+.lk-sec .ta-i{padding-left:20px;}
+.lk-ext{display:block; padding:10px 12px; font-size:13px; color:var(--flame);}
+.ta-i.added .ta-n::after{content:' \2713 added'; font-family:var(--mono); font-size:11px; color:var(--flame);}
 .ta-foot{font-size:11px; color:var(--ash); padding:7px 12px;}
 .picked{display:flex; flex-direction:column; gap:6px; margin:0 0 12px;}
 .pk{display:flex; align-items:center; gap:8px; border:1px solid var(--flame); border-radius:12px; padding:8px 10px; font-size:13.5px;}
@@ -677,6 +694,16 @@ select{-webkit-appearance:none; appearance:none;
         <button id="myFoodsBtn" class="ghost">My foods</button>
         <button id="scanLblBtn" class="ghost">Scan a label</button>
       </div>
+      <div class="lk-btns">
+        <span class="lk-lbl">Look up</span>
+        <button class="ghost lk-b" data-lk-open="coles"><b class="st-b coles">Coles</b> products</button>
+        <button class="ghost lk-b" data-lk-open="gyg"><b class="st-b gyg">GYG</b> menu</button>
+      </div>
+      <div id="lkWrap" class="lk" hidden>
+        <div class="lk-head"><span id="lkTitle"></span><button id="lkClose">Done</button></div>
+        <input id="lkIn" type="search" autocomplete="off" enterkeyhint="search">
+        <div id="lkList" class="lk-list"></div>
+      </div>
       <div class="eyebrow">What did you eat?</div>
       <div id="pickedList" class="picked" hidden></div>
       <textarea id="descIn" rows="4" autocomplete="off" placeholder="Start typing a product (e.g. chobani, tenders) or describe it. Exact quantities give the most accurate count, e.g. 2 fried eggs, 40 g rolled oats, 250 ml full cream milk, 1 tbsp olive oil"></textarea>
@@ -769,7 +796,7 @@ select{-webkit-appearance:none; appearance:none;
       </div>
 
       <div id="sheetErr" class="inline-err" hidden></div>
-      <div class="fineprint">Estimates rescale when you nudge the grams. Product search values are per 100 g from Open Food Facts.</div>
+      <div class="fineprint">Estimates rescale when you nudge the grams. Product search values are per 100 g from Open Food Facts. GYG figures are Guzman y Gomez's published nutrition info, via gygcalories.com.</div>
 
       <button id="cloneBtn" class="ghost small" hidden>Log again today</button>
 
@@ -3379,6 +3406,7 @@ function openSheet(){
   $('#lblForm').hidden = true;
   $('#shareTo').value = '';
   $('#taList').hidden = true;
+  $('#lkWrap').hidden = true;
   renderPicked();
   renderShareUI();
   if (syncReady() && !partnersFetched) refreshPartners();
@@ -3728,7 +3756,7 @@ function offNut(nu){
 /* About 5,000+ Australian supermarket products with label nutrition and serving
    sizes, from Open Food Facts, kept in Supabase and searched as you type.
    Your own My foods come first. */
-const STORE_LBL = { coles: 'Coles', woolworths: 'Woolies', aldi: 'Aldi', iga: 'IGA' };
+const STORE_LBL = { coles: 'Coles', woolworths: 'Woolies', aldi: 'Aldi', iga: 'IGA', gyg: 'GYG' };
 let taTimer = null, taSeq = 0, taResults = [], taTarget = 'desc';
 /* The part being typed now: after the last comma or "and", without a leading amount. */
 function taQuery(text){
@@ -3793,7 +3821,7 @@ function taRow(p, i, attr){
   const sg = Number(p.serving_g) || 0, k = (sg || 100) / 100;
   const badges = p.mine ? '<b class="st-b mine">My food</b>' : (p.stores || []).map(x => STORE_LBL[x] ? '<b class="st-b ' + x + '">' + STORE_LBL[x] + '</b>' : '').join('');
   const amt = sg ? esc(String(p.serving_txt || '').replace(/^1 serving\s*/i, '1 serve ').trim() || (r0(sg) + ' g')) : 'per 100 g';
-  return '<button class="ta-i" ' + attr + '="' + i + '"><span class="ta-n">' + esc(p.name) + (p.brand ? ' <em>' + esc(p.brand) + '</em>' : '') + '</span>' +
+  return '<button class="ta-i" ' + attr + '="' + i + '"><span class="ta-n">' + esc(p.name) + (p.brand && !(p.stores || []).includes('gyg') ? ' <em>' + esc(p.brand) + '</em>' : '') + '</span>' +
     '<span class="ta-s">' + badges + '<span>' + amt + ' &middot; ' + nf.format(r0(p.kcal * k)) + ' kcal &middot; ' + r0((+p.p || 0) * k) + ' g protein</span></span></button>';
 }
 async function indexSearch(q, limit){
@@ -3852,6 +3880,101 @@ $('#pickedList').addEventListener('click', e => {
   if (!b || !session) return;
   session.items = session.items.filter(i => i.id !== b.dataset.unpick);
   renderPicked();
+});
+
+/* ================= Coles and GYG look-up ================= */
+/* Coles: the Coles part of the product index, searched as you type, with a
+   link to coles.com.au for anything missing. GYG: the full Guzman y Gomez menu
+   (published nutrition per item, plus add-ons, sides, fries and desserts),
+   browsed by section or filtered as you type. Taps add the item at one serve. */
+const GYG_KEY = 'ml.gygMenu';
+const LK = { store: '', res: [], seq: 0, timer: null, gyg: null };
+async function gygMenu(){
+  if (LK.gyg) return LK.gyg;
+  try {
+    const c = JSON.parse(localStorage.getItem(GYG_KEY) || 'null');
+    if (c && Date.now() - c.t < 7 * 86400000 && c.items && c.items.length) return (LK.gyg = c.items);
+  } catch(e) {}
+  let items = [];
+  try { items = await supa('cc_product_list', { p_store: 'gyg' }) || []; } catch(e) { items = []; }
+  if (items.length) {
+    LK.gyg = items;
+    try { localStorage.setItem(GYG_KEY, JSON.stringify({ t: Date.now(), items: items })); } catch(e) {}
+  }
+  return items;
+}
+function lkWords(q){
+  return q.toLowerCase().replace(/yoghurt/g, 'yogurt').replace(/\bgyg\b/g, '').split(/\s+/).filter(Boolean)
+    .map(w => w.length > 3 && /s$/.test(w) && !/ss$/.test(w) ? w.slice(0, -1) : w);
+}
+function openLookup(store){
+  LK.store = store;
+  $('#lkWrap').hidden = false;
+  $('#taList').hidden = true;
+  $('#lkTitle').innerHTML = store === 'gyg' ? '<b class="st-b gyg">GYG</b> menu' : '<b class="st-b coles">Coles</b> products';
+  $('#lkIn').value = '';
+  $('#lkIn').placeholder = store === 'gyg' ? 'Filter, e.g. chicken bowl, guac, queso' : 'Search Coles, e.g. chobani, chicken tenders';
+  renderLookup();
+  $('#lkWrap').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  setTimeout(() => $('#lkIn').focus(), 150);
+}
+async function renderLookup(){
+  const q = $('#lkIn').value.trim();
+  const list = $('#lkList');
+  const seq = ++LK.seq;
+  if (LK.store === 'gyg') {
+    if (!LK.gyg) list.innerHTML = '<div class="prod-note" style="padding:10px 12px">Loading the GYG menu&hellip;</div>';
+    const items = await gygMenu();
+    if (seq !== LK.seq) return;
+    if (!items.length) { list.innerHTML = '<div class="prod-note" style="padding:10px 12px">Could not load the GYG menu. Check your connection and try again.</div>'; return; }
+    LK.res = items;
+    const foot = '<div class="ta-foot">One menu item as served. Use Add-ons for extras on top (guac, queso, extra protein). Figures: Guzman y Gomez published nutrition, via gygcalories.com.</div>';
+    const words = lkWords(q);
+    if (words.length) {
+      const hits = [];
+      items.forEach((p, i) => { const t = (p.name + ' ' + (p.qty || '')).toLowerCase(); if (words.every(w => t.includes(w))) hits.push(i); });
+      list.innerHTML = (hits.length ? hits.slice(0, 60).map(i => taRow(items[i], i, 'data-lk')).join('') : '<div class="prod-note" style="padding:10px 12px">Nothing on the GYG menu matches that.</div>') + foot;
+      return;
+    }
+    const secs = [];
+    items.forEach((p, i) => { const k = p.qty || 'Other'; let sct = secs.find(x => x.k === k); if (!sct) secs.push(sct = { k: k, ix: [] }); sct.ix.push(i); });
+    list.innerHTML = secs.map(sct => '<details class="lk-sec"><summary>' + esc(sct.k) + '<small>' + sct.ix.length + '</small></summary>' +
+      sct.ix.map(i => taRow(items[i], i, 'data-lk')).join('') + '</details>').join('') + foot;
+    return;
+  }
+  /* Coles */
+  const ext = q ? '<a class="lk-ext" href="https://www.coles.com.au/search/products?q=' + encodeURIComponent(q) + '" target="_blank" rel="noopener">Not here? Search coles.com.au for &ldquo;' + esc(q) + '&rdquo;</a>' : '';
+  if (q.length < 2) {
+    list.innerHTML = '<div class="prod-note" style="padding:10px 12px">Type a product name or brand. Results come from the Coles products in the index, with their label serve.</div>';
+    return;
+  }
+  clearTimeout(LK.timer);
+  LK.timer = setTimeout(async () => {
+    const s2 = ++LK.seq;
+    list.innerHTML = '<div class="prod-note" style="padding:10px 12px">Searching&hellip;</div>';
+    let res = [];
+    try { res = await supa('cc_product_search', { p_q: q, p_limit: 15, p_store: 'coles' }) || []; } catch(e) { res = []; }
+    if (s2 !== LK.seq) return;
+    LK.res = res;
+    list.innerHTML = (res.length ? res.map((p, i) => taRow(p, i, 'data-lk')).join('')
+      : '<div class="prod-note" style="padding:10px 12px">No Coles match in the index.</div>') + ext +
+      '<div class="ta-foot">If it is missing, use Scan a label, or paste the Coles product link into the box below. Product data: Open Food Facts.</div>';
+  }, 250);
+}
+document.querySelectorAll('[data-lk-open]').forEach(b => b.addEventListener('click', () => openLookup(b.dataset.lkOpen)));
+$('#lkClose').addEventListener('click', () => { $('#lkWrap').hidden = true; LK.seq++; });
+$('#lkIn').addEventListener('input', renderLookup);
+$('#lkList').addEventListener('click', e => {
+  const b = e.target.closest('[data-lk]');
+  if (!b || !session) return;
+  const p = LK.res[Number(b.dataset.lk)];
+  if (!p) return;
+  const it = productItem(p);
+  session.items.push(it);
+  rememberProduct(p, it);
+  b.classList.add('added');
+  renderPicked();
+  toast('Added ' + it.name);
 });
 
 async function searchProducts(){

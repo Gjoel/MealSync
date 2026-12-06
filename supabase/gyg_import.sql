@@ -1,0 +1,10 @@
+-- GYG menu import notes (run Dec 2026).
+-- Source: gygcalories.com, which republishes Guzman y Gomez's published Australian
+-- nutrition data. The menu page's JSON-LD (226 items in 40 sections) gives per-item
+-- calories, protein, fat, carbs, sugar and sodium; the calculator's script chunks give
+-- serving sizes, fibre, and the add-ons, sides, fries and desserts.
+-- Rows live in cc_products with brand 'GYG', stores {gyg}, qty = menu section,
+-- ord = menu order, values per 100 g (per serve / serving_g * 100).
+-- Items with no known weight (tenders, queso fries, $3 taco) use serving_g 100 and
+-- serving_txt '1 serve', so one serve still has the right numbers.
+-- New RPCs: cc_product_search(p_q, p_limit, p_store) and cc_product_list(p_store).
